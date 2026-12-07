@@ -60,3 +60,17 @@ copies) in the ownership map and backend-dev's allowed paths.
 
 Also seen: Lproject.6 confirmed (product-spec asked for the conventions), and the brief's id came out as `001`
 while ORCHESTRATOR.md examples use `1`: say which one in `templates/TASK_BRIEF.md`.
+
+## Lproject.10. The full process is heavy for a single-owner internal app (open)
+
+First live run: ~45 minutes, 6 + 6 questions to the person and 7 decision files before design ended, for a login that
+only the owner uses. Every security row is evaluated as for a public multi-user app. Fix: a "single-owner internal
+tool" profile in PROJECT_CONTEXT.md that marks the usual N/A rows up front (payments, multi-tenant, sign-up) and lets
+product-spec and security skip their questions.
+
+## Lproject.11. Handoff files stay uncommitted between roles (open)
+
+After product-spec, security and db-architect had written the brief, threat model and 7 decisions, nothing was
+committed: a closed session or a fresh agent elsewhere would lose it, which defeats "stateless handoffs via files".
+Fix: each role ends by committing its own outputs on the task branch (ORCHESTRATOR.md handoff rule), and the
+orchestrator checks `git status` is clean before moving a task's state.
