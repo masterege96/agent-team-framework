@@ -1,0 +1,32 @@
+# Lessons: step 5 (ERP dashboard from template 0.1.1)
+
+Every place the framework was too to-do-specific or needed hand-holding, found while making the second app.
+
+## Lproject.1. Phase 0 needed ~10 manual GitHub settings steps (fixed)
+
+The person had to click through labels, environments, App creation, key upload, Actions settings, policy and branch
+protection by hand. Fix: `scripts/setup-repo.sh` does them in one run with the owner's own `gh` login. First live
+run on erp-test (2026-12-07) ended `bootstrap-check: PASS 43/43`. The Actions policies REST endpoint worked as
+documented.
+
+## Lproject.2. App install check used an endpoint gh can't use (fixed)
+
+`GET /user/installations` works only with a GitHub App user token, so the first live run saw "no installation" and
+stopped although the install was right. Fix: check with the App's own JWT while the key is still in memory; on later
+runs ask the person. Rule: for any GitHub endpoint, check which token types it accepts before relying on it.
+
+## Lproject.3. Bootstrap refuses Enter on "Production URL" (open)
+
+Pressing Enter at "Production URL (https://...) or 'not decided'" is refused as empty, twice in the live run. Most
+new projects have no URL yet. Fix: make Enter mean "not decided" there.
+
+## Lproject.4. verify.sh scope check expects branch names `<type>/<task-id>-<name>` (open)
+
+A branch like `claude/project-thread-hzx9zo` (what Claude Code creates) gives task id `project`, so CI failed until a
+`tasks/project/TASK_BRIEF.md` existed. Fix: say in ORCHESTRATOR.md and the PR template that the branch name picks
+the brief, or accept a `Task:` line in the PR body.
+
+## Lproject.5. Repos made from an older template can't use new scripts (open)
+
+erp-test (0.1.1) has no `setup-repo.sh`, so it ran from a framework clone. Fix: README documents running it from a
+clone; a later template update flow should bring new framework scripts into existing copies.
