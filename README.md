@@ -67,8 +67,15 @@ the GitHub or Supabase settings page named in the step.
    request, 0 approvals; require status checks `verify`, `db-check`, `secrets` (source GitHub Actions) and
    `merge-gate` with the source **your App, picked by its name** (never "Any source"); "Do not allow bypassing the
    above settings" on; force pushes and deletion blocked. The App appears in the source list only after it posted a
-   check, so open one throwaway PR first. Repo > Settings > Actions > General: Workflow permissions "Read repository
-   contents"; "Allow GitHub Actions to create and approve pull requests" off; for a private repo, "Allow forking" off.
+   check, so open one throwaway PR first. For a public repo, before that PR: Repo > Settings > Actions > Policies >
+   new policy `allow-gate`, enforcement Active, target "Include by pattern" `.github/workflows/gate.yml` only,
+   "Restrict events" with the one allowed event `pull_request_target`. GitHub blocks that event in public repos
+   unless a policy allows it (since 2026-12-02); without the policy the `gate` run ends in "Startup failure" and no
+   `merge-gate` check appears. `gate` reads the PR's files as data and never runs them, so allow it for that file
+   only. If the policy can't be created, or `gate` still ends in "Startup failure" with it, an organization or
+   enterprise Actions policy may forbid the event: ask its owner. Repo > Settings > Actions > General: Workflow
+   permissions "Read repository contents"; "Allow GitHub Actions to create and approve pull requests" off; for a
+   private repo, "Allow forking" off.
    Check: the `[github]` and `[settings]` lines of `bash scripts/bootstrap-check.sh` PASS.
 8. **(you) Labels.** Repo > Issues > Labels: `framework-change-approved`, `destructive-approved`, `drift`.
    Check: the three labels exist.
@@ -118,6 +125,72 @@ Running `node scripts/prod-auth.mjs --project-ref <ref>` (you, on your own compu
 Needs a paid Supabase plan: `password_hibp_enabled: true` (leaked password protection is "available on the Pro Plan
 and above", https://supabase.com/docs/guides/auth/password-security, read 2026-12-04). On the Free plan record that in
 a decision file instead of changing the target.
+
+## Roles in Claude Code (plugin)
+
+This repository is also a Claude Code plugin marketplace with one plugin, `agent-team`, that holds the roles. Install
+it with one command in a Claude Code session, where `<owner>/<repo>` is the canonical template repository:
+
+```
+/plugin install agent-team --marketplace <owner>/<repo>
+```
+
+(Claude Code before 2.1.275: `/plugin marketplace add <owner>/<repo>`, then
+`/plugin install agent-team@agent-team-framework`.)
+Then `/agent-team:backend-dev` (and `/agent-team:security`, `/agent-team:qa-test`, ...) loads that role's contract
+from `roles/`. The plugin holds only the role files, as prompts: no hooks, no MCP servers, no settings and nothing
+that runs a command when it is installed or loaded. A role still expects the project's own `rules/`,
+`PROJECT_CONTEXT.md` and task brief, so use it in a repository made from this template. Because the repository
+root is the plugin, `tests/integration/plugin.test.ts` fails if you add a file Claude Code would load from a plugin
+(for example `.mcp.json`, `hooks/` or `settings.json` at the root): keep such files out of the root (a project's own
+Claude Code settings belong in `.claude/`, which the test allows). Changing the test is a protected-path change and
+needs the `framework-change-approved` label.
+
+## What the checks can't catch
+
+Every gate below has limits. Each line names at least one thing it lets through; people and the security role cover
+the rest.
+
+- **Secret scan** (`verify.sh`: gitleaks, or its pattern scan on changed files): finds only values that match a known
+  rule or pattern. A token in a custom format, or a secret split, encoded (base64) or built from parts, passes, and
+  anything outside the repository (CI logs, issues, chat) is never scanned.
+- **Client-bundle scan** (`verify.sh`): compares the build output (`.next/static`, `dist`, `build`) with the local
+  stack's server-only values and known key shapes. A production secret that is none of those values and has no known
+  shape passes, and what the server sends at run time is not looked at.
+- **Destructive scan** (`verify.sh`): matches `drop table|column|function|view|schema|type|policy|trigger`,
+  `rename to|column`, `truncate` and `delete from` in new migrations. Anything else passes: `drop index`,
+  `drop sequence`, `drop materialized view`, `drop extension` or `drop constraint`, an `alter column ... type` that
+  truncates values, or an `update` that overwrites a column.
+- **SQL lint** (`supabase db lint`): reports errors in database functions. It does not judge access rules: a policy
+  with `using (true)` or a grant to `anon` lints clean.
+- **RLS self-check** (`node scripts/check-rls.mjs`, db-architect and db-builder): reads migration text only. It
+  proves that RLS, a policy and an explicit grant or revoke exist, not that the policy is right. Views and functions
+  in exposed schemas (which can bypass RLS), materialized views and foreign tables are not checked, and SQL built at
+  run time from pieces (`execute 'cre' || 'ate ...'`, `format(...)`) is invisible, and so is `select ... into` inside a
+  function body. Where it can't follow a statement it fails rather than passes: a string, DO block or function body
+  whose text creates, alters or drops a table or touches row level security (even a harmless one that only mentions
+  it), `create schema ... create table`, `explain` or `with` forms that create a table, a `U&"..."` name, and a name
+  without a schema while `search_path` points to a schema it doesn't know exists, or after `search_path` or
+  `set_config` appears anywhere but a plain `set`/`reset` or a function's own `set search_path` clause (a change left
+  at the end of a file counts for the next file too). A statement's strings are also checked joined together. A function body that does none of those is not read at all. `verify.sh`'s own static
+  RLS line is weaker: it only looks for the text "enable row level security" for each public table, and text inside a
+  comment counts.
+- **Merge gate's spoof rules** (`gate-check.sh`): refuse a PR whose head has a workflow that could post the
+  `merge-gate` check. They read only the workflows at the PR's head: a check posted from anywhere else (a workflow
+  already on another branch, or anyone holding a token that can write checks) is not theirs to see; branch
+  protection's "your App only" source is what stops it. The gate files beside them (`Result: PASS`,
+  `Result: APPROVE`) are trusted as written: the gate checks that they exist and are newer than the code, not that
+  the review was good.
+- **The App check** (`merge-gate`, posted with your GitHub App's key): branch protection trusts the App, not the
+  content. Anyone who holds the App's private key, or can change the `merge-gate` environment or `gate.yml` on
+  `main`, can post a green check (key-compromise runbook above).
+- **Drift check** (`drift.yml`): compares production's schema with the migrations nightly and after each deploy. A
+  change made between runs is found only at the next run, and it compares only the schemas in `DRIFT_SCHEMAS`
+  (`public` by default): a change in another schema, data, auth settings (see `prod-auth.mjs`) and storage settings
+  are not compared.
+- **bootstrap-check** (`scripts/bootstrap-check.sh`): reads the repository settings at the moment it runs. A setting
+  changed later is not noticed until the next run, and it can see that a secret exists, never that its value is
+  right.
 
 ## Running tests
 
