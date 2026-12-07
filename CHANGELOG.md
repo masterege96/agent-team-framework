@@ -7,6 +7,15 @@ commit this copy was exported from.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/setup-repo.sh`: the Phase 0 setup in one command, run by the repo owner with their own `gh` login
+  (README, "Phase 0 checklist", fast path). Bootstrap and push, labels, `merge-gate` and `production` environments
+  (main only), Actions settings, the `allow-gate` Actions policy for public repos, the merge-gate App from a manifest
+  (two clicks: Create, Install) with its key piped from GitHub's answer into the `merge-gate` secret, branch
+  protection, then `bootstrap-check.sh`. Safe to run again; `--dry-run` changes nothing. Tests:
+  `tests/integration/setup-repo.test.ts` (fake `gh` and browser).
+
 ## [0.1.1] - 2026-12-07
 
 ### Added
