@@ -43,3 +43,11 @@ template's defaults (the person can change them), so bootstrap leaves only proje
 The plugin loads the nine roles as `/agent-team:<role>`, but nothing loads `ORCHESTRATOR.md` as the agent that
 takes the person's request and routes it to roles. The person has to know to say "read ORCHESTRATOR.md and act as
 the orchestrator". Fix: add an orchestrator command to the plugin and a "Your first task" section to the README.
+
+## Lproject.8. Roles run as skills in the orchestrator's own context (open)
+
+First live run (erp-test, 2026-12-07): the orchestrator called `Skill(agent-team:product-spec)`, which loads the role
+into the same conversation. Orchestrator and every role then share one memory, so the "stateless handoffs via
+files" principle isn't tested: a role can rely on chat history instead of the brief. Fix: ship the roles also as
+Claude Code subagents (`agents/<role>.md`, fresh context, tools limited to the role) and have the orchestrator start
+each role as a subagent that gets only the brief path.
