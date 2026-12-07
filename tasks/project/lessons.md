@@ -30,3 +30,16 @@ the brief, or accept a `Task:` line in the PR body.
 
 erp-test (0.1.1) has no `setup-repo.sh`, so it ran from a framework clone. Fix: README documents running it from a
 clone; a later template update flow should bring new framework scripts into existing copies.
+
+## Lproject.6. The template leaves app conventions blank, so the first task can't start (open)
+
+`PROJECT_CONTEXT.md` ships folder layout, naming, API style, validation library and error format as "not decided
+yet", and AGENT_RULES 9 tells agents to stop and ask. Every new app hits this before its first task, although the
+template already fixes the stack (Next.js App Router, `@supabase/ssr`, zod in `package.json`). Fix: ship these as the
+template's defaults (the person can change them), so bootstrap leaves only project-specific blanks.
+
+## Lproject.7. No entry point for the orchestrator (open)
+
+The plugin loads the nine roles as `/agent-team:<role>`, but nothing loads `ORCHESTRATOR.md` as the agent that
+takes the person's request and routes it to roles. The person has to know to say "read ORCHESTRATOR.md and act as
+the orchestrator". Fix: add an orchestrator command to the plugin and a "Your first task" section to the README.
