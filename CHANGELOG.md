@@ -16,6 +16,10 @@ commit this copy was exported from.
   protection, then `bootstrap-check.sh`. Safe to run again; `--dry-run` changes nothing. Tests:
   `tests/integration/setup-repo.test.ts` (fake `gh` and browser).
 
+### Changed
+
+- `bootstrap-new-project.sh`: pressing Enter at the production URL question means "not decided" (it was refused).
+
 ## [0.1.1] - 2026-12-07
 
 ### Added

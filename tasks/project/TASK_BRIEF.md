@@ -35,10 +35,12 @@ Tests: `tests/integration/setup-repo.test.ts`.
 
 ```
 scripts/setup-repo.sh
+scripts/bootstrap-new-project.sh
+tests/integration/bootstrap-new-project.test.ts
 tests/integration/setup-repo.test.ts
 tests/integration/setup-repo-stubs.ts
 README.md
 CHANGELOG.md
 ```
 
-**Out of scope:** `bootstrap-check.sh` and `bootstrap-new-project.sh` (used as they are).
+**Out of scope:** `bootstrap-check.sh` (used as it is). `bootstrap-new-project.sh`: only lesson Lproject.3 (Enter at the production URL means not decided).

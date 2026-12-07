@@ -15,10 +15,10 @@ documented.
 stopped although the install was right. Fix: check with the App's own JWT while the key is still in memory; on later
 runs ask the person. Rule: for any GitHub endpoint, check which token types it accepts before relying on it.
 
-## Lproject.3. Bootstrap refuses Enter on "Production URL" (open)
+## Lproject.3. Bootstrap refuses Enter on "Production URL" (fixed)
 
 Pressing Enter at "Production URL (https://...) or 'not decided'" is refused as empty, twice in the live run. Most
-new projects have no URL yet. Fix: make Enter mean "not decided" there.
+new projects have no URL yet. Fix: Enter there now means "not decided" (`tests/integration/bootstrap-new-project.test.ts`).
 
 ## Lproject.4. verify.sh scope check expects branch names `<type>/<task-id>-<name>` (open)
 
