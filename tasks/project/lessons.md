@@ -74,3 +74,10 @@ After product-spec, security and db-architect had written the brief, threat mode
 committed: a closed session or a fresh agent elsewhere would lose it, which defeats "stateless handoffs via files".
 Fix: each role ends by committing its own outputs on the task branch (ORCHESTRATOR.md handoff rule), and the
 orchestrator checks `git status` is clean before moving a task's state.
+
+## Lproject.12. The template copies the whole framework into every customer repo (open, product decision)
+
+The person sells app building as a service: a customer who gets their repo would get the roles, rules, orchestrator
+and scripts too. Direction (to plan as its own phase): framework and per-customer workspace (briefs, specs,
+decisions, lessons) stay in the person's private repos; agents run from there and write only app code to the customer
+repo; gates run as the person's GitHub App and post checks, so customer CI holds only plain build/test jobs.
