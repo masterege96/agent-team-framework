@@ -2,7 +2,12 @@
 // logs every call, and a fake browser opener (`xdg-open`) that plays the person's clicks. Not a test file.
 // No real network or GitHub call: the only HTTP is to the script's own server on 127.0.0.1.
 
-export const PEM = "-----BEGIN RSA PRIVATE KEY-----\nFAKEKEYFAKEKEYFAKEKEY\n-----END RSA PRIVATE KEY-----";
+import { generateKeyPairSync } from "node:crypto";
+
+// a real (throwaway) RSA key: the script signs an App token (JWT) with it, and the fake API checks the signature
+const KEYS = generateKeyPairSync("rsa", { modulusLength: 2048 });
+export const PEM = KEYS.privateKey.export({ type: "pkcs1", format: "pem" }).toString().trim();
+export const PUBLIC_PEM = KEYS.publicKey.export({ type: "spki", format: "pem" }).toString();
 export const APP_ID = 777;
 
 export interface StubState {
@@ -12,8 +17,8 @@ export interface StubState {
   envs: Record<string, { custom: boolean; policies: { id: number; name: string; type: string }[]; vars: Record<string, string>; secrets: Record<string, string> }>;
   workflow: { default_workflow_permissions: string; can_approve_pull_request_reviews: boolean };
   policies: { id: number; name: string; body: unknown }[];
-  installations: { id: number; app_id: number; repos: string[] }[];
-  installReaches?: string[]; // what the fake person's Install click grants (default: only the repo)
+  installations: { id: number; app_id: number; repos: string[] | "ALL" }[];
+  installReaches?: string[] | "ALL"; // what the fake person's Install click grants (default: only the repo)
   protection: unknown;
   nextId: number;
 }
@@ -100,8 +105,6 @@ if ((m = p.match(/^repos\/[^/]+\/[^/]+\/actions\/policies(?:\/(\d+))?$/))) {
 }
 if ((m = p.match(/^app-manifests\/([^/]+)\/conversions$/)) && method === "POST") out({ id: ${APP_ID}, slug: "erp-merge-gate-ab12", pem: process.env.STUB_PEM });
 if (p === "apps/${APP_ID}") out({ slug: "erp-merge-gate-ab12" });
-if (p === "user/installations") out({ installations: S.installations.map((i) => ({ id: i.id, app_id: i.app_id })) });
-if ((m = p.match(/^user\/installations\/(\d+)\/repositories$/))) { const i = S.installations.find((x) => String(x.id) === m[1]); out({ repositories: i.repos.map((r) => ({ full_name: r })) }); }
 if (p === R + "/branches/main/protection" && method === "PUT") { if (S.repo.private && S.user.plan.name === "free") fail(403); S.protection = body; save(); out({}); }
 process.stderr.write("stub gh: no route " + method + " " + p + "\n"); fail(404);
 `;
@@ -127,4 +130,36 @@ const base = "http://127.0.0.1:" + process.env.SETUP_PORT;
     await fetch(base + "/done?installation_id=55&setup_action=install");
   }
 })();
+`;
+
+// The fake api.github.com for the App's own calls (JWT, installation token). A separate process, so it keeps serving
+// while the test waits for the script. Prints its port on stdout. Checks the JWT's signature with STUB_PUBLIC_PEM.
+export const API_STUB = String.raw`
+const http = require("http"), fs = require("fs"), crypto = require("crypto");
+const srv = http.createServer((req, res) => {
+  const S = JSON.parse(fs.readFileSync(process.env.STUB_STATE, "utf8"));
+  const auth = req.headers.authorization || "";
+  fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ method: "API " + req.method, path: req.url }) + "\n");
+  const send = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(o === undefined ? "" : JSON.stringify(o)); };
+  const jwtOk = () => {
+    const [h, p, sig] = auth.replace(/^Bearer /, "").split(".");
+    if (!sig) return false;
+    const claims = JSON.parse(Buffer.from(p, "base64url").toString());
+    return crypto.verify("RSA-SHA256", Buffer.from(h + "." + p), process.env.STUB_PUBLIC_PEM, Buffer.from(sig, "base64url")) && claims.iss === String(${APP_ID});
+  };
+  const inst = S.installations.filter((i) => i.app_id === ${APP_ID});
+  if (req.url.startsWith("/app/installations?")) return jwtOk() ? send(200, inst.map((i) => ({ id: i.id, account: { login: S.repo.owner.login } }))) : send(401, {});
+  let m;
+  if ((m = req.url.match(/^\/app\/installations\/(\d+)\/access_tokens$/)) && req.method === "POST") {
+    if (!jwtOk()) return send(401, {});
+    const i = inst.find((x) => String(x.id) === m[1]);
+    return send(201, { token: "inst-" + i.id, repository_selection: i.repos === "ALL" ? "all" : "selected" });
+  }
+  const i = inst.find((x) => auth === "token inst-" + x.id);
+  if (!i) return send(401, {});
+  if (req.url.startsWith("/installation/repositories")) return send(200, { repositories: i.repos.map((r) => ({ full_name: r })) });
+  if (req.url === "/installation/token" && req.method === "DELETE") return send(204);
+  send(404, {});
+});
+srv.listen(0, "127.0.0.1", () => console.log(srv.address().port));
 `;

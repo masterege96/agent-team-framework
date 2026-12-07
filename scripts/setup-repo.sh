@@ -240,7 +240,7 @@ const srv = http.createServer((req, res) => {
   }
   res.writeHead(404); res.end();
 });
-srv.listen(Number(process.env.SETUP_PORT), "127.0.0.1", () => process.stderr.write("listening\n"));
+srv.listen(Number(process.env.SETUP_PORT), "127.0.0.1");
 setTimeout(() => { process.stderr.write("timed out after 15 minutes\n"); process.exit(1); }, 15 * 60 * 1000);
 NODE
 }
@@ -280,43 +280,92 @@ else
   [[ $APP_ID =~ ^[0-9]+$ ]] && [ -n "$APP_SLUG" ] || die "GitHub's answer had no App id"
   json 'j.pem' <<<"$CONV" | gh secret set GATE_APP_PRIVATE_KEY --env merge-gate --repo "$REPO" >/dev/null \
     || { CONV=""; die "could not store the App key as the merge-gate secret" "on the App's page (Settings > Developer settings > GitHub Apps > $APP_SLUG) delete the App, then run this script again"; }
-  CONV=""
+  # kept in memory (never on disk) only until the installation is checked below, then dropped
+  APP_PEM=$(json 'j.pem' <<<"$CONV"); CONV=""
   api PATCH "repos/$REPO/environments/merge-gate/variables/GATE_APP_ID" -f name=GATE_APP_ID -f value="$APP_ID" >/dev/null \
     || api POST "repos/$REPO/environments/merge-gate/variables" -f name=GATE_APP_ID -f value="$APP_ID" >/dev/null \
     || die "could not store GATE_APP_ID ($API_ERR)" "Repo > Settings > Environments > merge-gate > Add variable GATE_APP_ID = $APP_ID, then run this script again"
   done_ "App $APP_SLUG (id $APP_ID) made; its key is stored only as the merge-gate secret GATE_APP_PRIVATE_KEY"
 fi
 
-# installed on this repo only?
-inst_check() { # sets INST_ID and REPOS (space-separated full names) for the App's installation on your account
-  INST_ID=$(api GET "user/installations?per_page=100" | json "(j.installations||[]).filter(i=>String(i.app_id)==='$APP_ID').map(i=>i.id)[0]")
-  REPOS=""
-  [ -n "$INST_ID" ] && REPOS=$(api GET "user/installations/$INST_ID/repositories?per_page=100" | json '(j.repositories||[]).map(r=>r.full_name).join(" ")')
-  return 0
+# installed on this repo only? GitHub shows an App's installations only to the App itself, so this signs a short-lived
+# App token (JWT) with the key while it is still in memory, right after the App was made. On a later run the key is
+# only in the merge-gate secret, so you check the App's settings page and answer.
+APP_PEM=${APP_PEM:-}
+inst_check() { # sets INST: "ok", "none" (no installation on your account), "other: <repos>", or "unknown"
+  INST=unknown
+  [ -n "$APP_PEM" ] || return 0
+  local r
+  r=$(printf '%s' "$APP_PEM" | node -e '
+    const crypto = require("crypto");
+    const [appId, owner, base] = process.argv.slice(1);
+    let pem = ""; process.stdin.on("data", (d) => (pem += d)).on("end", async () => {
+      try {
+        const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+        const now = Math.floor(Date.now() / 1000);
+        const data = b64({ alg: "RS256", typ: "JWT" }) + "." + b64({ iat: now - 60, exp: now + 540, iss: appId });
+        const jwt = data + "." + crypto.sign("RSA-SHA256", Buffer.from(data), pem).toString("base64url");
+        const h = (t, kind) => ({ authorization: kind + " " + t, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "setup-repo" });
+        const get = async (path, t, kind, method = "GET") => {
+          const res = await fetch(base + path, { method, headers: h(t, kind) });
+          if (!res.ok) throw new Error(path + " " + res.status);
+          return res.status === 204 ? null : res.json();
+        };
+        const inst = (await get("/app/installations?per_page=100", jwt, "Bearer")).filter((i) => i.account && i.account.login.toLowerCase() === owner.toLowerCase());
+        if (inst.length === 0) return console.log("none");
+        const tok = await get("/app/installations/" + inst[0].id + "/access_tokens", jwt, "Bearer", "POST");
+        let names = "ALL repositories";
+        if (tok.repository_selection !== "all") names = (await get("/installation/repositories?per_page=100", tok.token, "token")).repositories.map((r) => r.full_name).join(" ");
+        await get("/installation/token", tok.token, "token", "DELETE").catch(() => {});
+        console.log(names);
+      } catch (e) { console.log("unknown"); }
+    });' "$APP_ID" "$OWNER" "${SETUP_GITHUB_API:-https://api.github.com}")
+  case "$r" in
+    unknown|"") INST=unknown ;;
+    none) INST=none ;;
+    "$REPO") INST=ok ;;
+    *) INST="other: $r" ;;
+  esac
 }
-if [ "$DRY" = 1 ] && ! [[ $APP_ID =~ ^[0-9]+$ ]]; then echo "   would: install the App on $REPO only"
+ask_yes() { # ask_yes <question>: true on y/yes; stops when there's no terminal to ask in
+  local a
+  if [ -n "${SETUP_ANSWER:-}" ]; then a=$SETUP_ANSWER; echo "   $1 [y/n] $a (SETUP_ANSWER)"; [[ ${a,,} =~ ^y(es)?$ ]]; return; fi # tests
+  [ -t 0 ] || die "can't check the App's installation without asking you, and there's no terminal to ask in" "run this script in Git Bash"
+  printf '   %s [y/n] ' "$1"; IFS= read -r a || a=""
+  [[ ${a,,} =~ ^y(es)?$ ]]
+}
+INSTALL_FIX="Settings > Applications > Installed GitHub Apps > Configure next to the merge-gate App: Repository access 'Only select repositories', ${REPO#*/} only. Then run this script again"
+open_install() {
+  [ -z "${APP_SLUG:-}" ] && APP_SLUG=$(api GET "apps/$APP_ID" | json 'j.slug')
+  [ -n "$APP_SLUG" ] || die "can't find the App with id $APP_ID" "check GATE_APP_ID in Settings > Environments > merge-gate"
+  echo "   In the browser: pick 'Only select repositories', choose ${REPO#*/} (only that one), click Install."
+  local idf; idf=$(mktemp "${TMPDIR:-/tmp}/setup-repo.XXXXXX")
+  run_local_server install "" "" >"$idf" &
+  SRV=$!; sleep 1
+  open_url "https://github.com/apps/$APP_SLUG/installations/new/permissions?suggested_target_id=$(api GET user | json 'j.id')&repository_ids[]=$REPO_ID"
+  wait $SRV || { rm -f "$idf"; die "the install didn't come back (closed or timed out)" "run this script again"; }
+  rm -f "$idf"
+}
+if [ "$DRY" = 1 ]; then echo "   would: check the App is installed on $REPO only (install it if not)"
 else
   inst_check
-  if [ "$REPOS" = "$REPO" ]; then done_ "App installed on $REPO only"
-  elif [ -n "$INST_ID" ]; then
-    die "the App is installed on more than this repo ($REPOS)" "Settings > Applications > Installed GitHub Apps > the merge-gate App > Configure: Only select repositories, $REPO only. Then run this script again"
-  elif [ "$DRY" = 1 ]; then echo "   would: install the App on $REPO only"
-  else
-    [ -z "${APP_SLUG:-}" ] && APP_SLUG=$(api GET "apps/$APP_ID" | json 'j.slug')
-    [ -n "$APP_SLUG" ] || die "can't find the App with id $APP_ID" "check GATE_APP_ID in Settings > Environments > merge-gate"
-    echo "   In the browser: pick 'Only select repositories', choose ${REPO#*/} (only that one), click Install."
-    ID_FILE=$(mktemp "${TMPDIR:-/tmp}/setup-repo.XXXXXX")
-    run_local_server install "" "" >"$ID_FILE" &
-    SRV=$!; sleep 1
-    open_url "https://github.com/apps/$APP_SLUG/installations/new/permissions?suggested_target_id=$(api GET user | json 'j.id')&repository_ids[]=$REPO_ID"
-    wait $SRV || { rm -f "$ID_FILE"; die "the install didn't come back (closed or timed out)" "run this script again"; }
-    rm -f "$ID_FILE"
-    inst_check
-    [ "$REPOS" = "$REPO" ] || die "the App's installation reaches: ${REPOS:-nothing}, not exactly $REPO" \
-      "Settings > Applications > Installed GitHub Apps > the merge-gate App > Configure: Only select repositories, $REPO only. Then run this script again"
-    done_ "App installed on $REPO only"
-  fi
+  if [ "$INST" = none ]; then open_install; inst_check; fi
+  case "$INST" in
+    ok) done_ "App installed on $REPO only (checked with the App's own token)" ;;
+    none) die "the App is not installed on your account" "$INSTALL_FIX" ;;
+    other:*) die "the App's installation reaches ${INST#other: }, not only $REPO" "$INSTALL_FIX" ;;
+    unknown)
+      echo "   Check by hand: open https://github.com/settings/installations and click Configure next to ${APP_SLUG:-your merge-gate App (id $APP_ID)}."
+      if ask_yes "Is it installed, with 'Only select repositories' and only ${REPO#*/} listed? (n = open the install page)"; then
+        done_ "App installed on $REPO only (you checked)"
+      else
+        open_install
+        ask_yes "Done? Does that page now show 'Only select repositories' with only ${REPO#*/}?" || die "the App's installation isn't limited to $REPO" "$INSTALL_FIX"
+        done_ "App installed on $REPO only (you checked)"
+      fi ;;
+  esac
 fi
+APP_PEM=""
 
 # ---------------------------------------------------------------- 7. branch protection
 say "7/8 Branch protection on main"

@@ -23,7 +23,9 @@ template to `bootstrap-check: PASS` (all of Phase 0 except Supabase), without ha
 - [x] AC4: `--dry-run` changes nothing and opens no browser.
 - [x] AC5: org-owned repo, private repo on the Free plan, or uncommitted changes before the bootstrap: stops before any
   change.
-- [x] AC6: an App installation that reaches more than this repo stops before branch protection.
+- [x] AC6: an App installation that reaches more than this repo (or all repos) stops before branch protection. Right
+  after the App is made, the check uses the App's own token (JWT signed with the key while it is still in memory;
+  `/user/installations` doesn't work with a gh login). On a later run the person checks the settings page and answers.
 
 Tests: `tests/integration/setup-repo.test.ts`.
 
