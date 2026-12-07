@@ -81,3 +81,11 @@ The person sells app building as a service: a customer who gets their repo would
 and scripts too. Direction (to plan as its own phase): framework and per-customer workspace (briefs, specs,
 decisions, lessons) stay in the person's private repos; agents run from there and write only app code to the customer
 repo; gates run as the person's GitHub App and post checks, so customer CI holds only plain build/test jobs.
+
+## Lproject.13. A project's own server env var forces edits to protected CI files (open)
+
+Task 001a needs `OWNER_EMAIL`: CI must set a throwaway value at run time and `verify.sh`'s client-bundle scan must
+check it, so the task touches `.github/workflows/**` and `scripts/verify.sh` (protected, needs the label) for an
+ordinary app setting. The orchestrator also had to add these paths to the brief by hand, or the scope check would have
+failed. Fix: `verify.sh` reads the server-only variable names from PROJECT_CONTEXT.md's env table, and CI fills test
+values for them, so adding a variable changes only PROJECT_CONTEXT.md.
