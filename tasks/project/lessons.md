@@ -51,3 +51,12 @@ into the same conversation. Orchestrator and every role then share one memory, s
 files" principle isn't tested: a role can rely on chat history instead of the brief. Fix: ship the roles also as
 Claude Code subagents (`agents/<role>.md`, fresh context, tools limited to the role) and have the orchestrator start
 each role as a subagent that gets only the brief path.
+
+## Lproject.9. Role map names middleware.ts; Next.js 16 calls it proxy.ts (open)
+
+product-spec flagged it in the first live run: `roles/README.md` and `roles/backend-dev.md` give backend-dev
+`middleware.ts`, but the pinned Next.js 16 uses `proxy.ts`. Fix: own `proxy.ts` (and keep `middleware.ts` for older
+copies) in the ownership map and backend-dev's allowed paths.
+
+Also seen: Lproject.6 confirmed (product-spec asked for the conventions), and the brief's id came out as `001`
+while ORCHESTRATOR.md examples use `1`: say which one in `templates/TASK_BRIEF.md`.
